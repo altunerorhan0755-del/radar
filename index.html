@@ -62,7 +62,7 @@ a.act{display:inline-flex;align-items:center;text-decoration:none}
 var SVC='7d1a0001-5c3e-4b7a-9f21-0d2c6e8a4b10', CHR='7d1a0002-5c3e-4b7a-9f21-0d2c6e8a4b10';
 var map=null,homeM=null,zoneC=null,home=null,zone=200,dev=null,ch=null;
 var drones={},markers={},pilotM=null,selected=null,buf='',ac=null,inside={};
-var wifiDron=null,wifiBeep=0;
+var wifiDron=null,wifiBeep=0,wifiAps={};
 var my=[]; try{my=JSON.parse(localStorage.getItem('dr_my')||'[]')}catch(e){}
 var el=function(i){return document.getElementById(i)};
 function save(){try{localStorage.setItem('dr_my',JSON.stringify(my));if(home)localStorage.setItem('dr_home',home[0]+','+home[1])}catch(e){}}
@@ -106,6 +106,8 @@ function onData(ev){var v=ev.target.value;buf+=new TextDecoder().decode(v);
 function handle(ln){var j;try{j=JSON.parse(ln)}catch(e){return;}
  if(j.t==='wifidron'){var pv=wifiDron?wifiDron.dbm:null;wifiDron={ad:j.ad||'WiFi dron',dbm:j.dbm,trend:(pv==null?0:(j.dbm>pv+2?1:(j.dbm<pv-2?-1:0)))};if(!wifiBeep){wifiBeep=1;beep();}render();return;}
  else if(j.t==='wifigitti'){wifiDron=null;wifiBeep=0;render();return;}
+ else if(j.t==='wifiap'){wifiAps[j.ad]={ad:j.ad,dbm:j.dbm,t:Date.now()};render();return;}
+ else if(j.t==='wifiapgitti'){delete wifiAps[j.ad];render();return;}
  else if(j.t==='gitti'){delete drones[j.id];delete inside[j.id];}
  else if(j.t==='pilot'){var d=drones[j.id]||(drones[j.id]={id:j.id});d.plat=j.lat;d.plon=j.lon;d.ptur=j.tur;}
  else if(j.t==='dron'||j.t==='yeni'){var d=drones[j.id]||(drones[j.id]={id:j.id});
@@ -141,9 +143,10 @@ function wifiCard(){var w=wifiDron;var c=document.createElement('div');c.classNa
   '<div class="sub">WiFi-FPV dron (konum yok) · '+wifiSeviye(w.dbm)+tr+'</div>';
  return c;}
 function drawList(){var box=el('list');var ks=Object.keys(drones);
- if(!ks.length&&!wifiDron){box.innerHTML='<p class="hint">Henüz dron yok.</p>';return;}
+ var now=Date.now();for(var a in wifiAps)if(now-wifiAps[a].t>12000)delete wifiAps[a];
+ var aps=Object.keys(wifiAps).sort(function(x,y){return wifiAps[y].dbm-wifiAps[x].dbm;});
  box.innerHTML='';
- if(wifiDron)box.appendChild(wifiCard());
+ if(!ks.length&&!aps.length){box.innerHTML='<p class="hint">Henüz dron/ağ yok. Karta bağlan ve bekle.</p>';}
  ks.forEach(function(id){var d=drones[id],mine=isMine(id),m=(d.lat!=null&&home)?Math.round(dist(home[0],home[1],d.lat,d.lon)):null;
   var c=document.createElement('div');c.className='card'+(id===selected?' sel':'');
   var h='<div class="rowtop"><b>'+esc(d.id)+'</b><b class="big">'+(m!=null?m+' m':'—')+'</b></div>';
@@ -154,7 +157,14 @@ function drawList(){var box=el('list');var ks=Object.keys(drones);
   b.appendChild(mk('Seç','alt',(function(x){return function(){selected=x;render();}})(id)));
   b.appendChild(mk(mine?'Benim değil':'Bu benim','alt',(function(x){return function(){var k=my.indexOf(x);if(k>=0)my.splice(k,1);else my.push(x);save();render();}})(id)));
   if(id===selected&&pilotShown(d)){var a=document.createElement('a');a.className='act';a.textContent='Haritada aç';a.target='_blank';a.rel='noopener';a.href='https://www.google.com/maps/search/?api=1&query='+d.plat.toFixed(6)+','+d.plon.toFixed(6);b.appendChild(a);}
-  c.appendChild(b);box.appendChild(c);});}
+  c.appendChild(b);box.appendChild(c);});
+ if(aps.length){var hd=document.createElement('h2');hd.textContent='WiFi ağları ('+aps.length+')';box.appendChild(hd);
+  aps.forEach(function(ad){var w=wifiAps[ad];var dr=/WBRC|W12GPS/i.test(ad);
+   var c=document.createElement('div');c.className='card';if(dr)c.style.borderColor='#ffcf33';
+   c.innerHTML='<div class="rowtop"><b>'+esc(ad)+(dr?' 🛸':'')+'</b><b class="big">'+w.dbm+' dBm</b></div>'+
+    '<div class="sub">'+(dr?'⚠ DRON olabilir · ':'')+wifiSeviye(w.dbm)+'</div>';
+   box.appendChild(c);});}
+}
 
 // --- Baglanti (haritadan bagimsiz, her zaman calisir) ---
 el('conn').onclick=async function(){
