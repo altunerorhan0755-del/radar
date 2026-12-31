@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="tr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dron Radarı</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0c2f5c;--panel:#10233b;--ink:#f2f7ff;--soft:#27415f;--hot:#ffcf33;--act:#1769c9;--dim:#9fb6cf}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+#map{flex:1 1 55%;min-height:200px}
+.leaflet-container{background:#0c2f5c}
+#panel{flex:1 1 45%;overflow-y:auto;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+h1{font-size:20px;margin:0 0 4px}
+button{min-height:44px;border:0;border-radius:10px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer}
+.act{background:var(--act);color:#fff}.alt{background:var(--soft);color:var(--ink)}
+#conn{width:100%;font-size:17px;margin-bottom:8px}
+#st{font-weight:700;min-height:24px;margin:4px 0}
+#st.al{background:var(--hot);color:#10233b;border-radius:8px;padding:8px 10px}
+label{display:flex;justify-content:space-between;font-weight:700;margin-top:6px}
+input[type=range]{width:100%;height:44px;accent-color:var(--act)}
+h2{font-size:16px;margin:16px 0 6px}
+.card{background:var(--panel);border:1px solid var(--soft);border-radius:12px;padding:10px;margin-bottom:8px}
+.card.sel{border-color:var(--hot)}
+.rowtop{display:flex;align-items:center;gap:8px}
+.rowtop b:first-child{flex:1}.big{font-size:20px}
+.sub{font-size:13px;color:var(--dim);margin:2px 0}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.btns button,.btns a{min-height:40px;padding:6px 12px;border-radius:8px;font-size:14px;font-weight:700}
+a.act{display:inline-flex;align-items:center;text-decoration:none}
+.coord{font-size:13px;color:var(--dim);overflow-wrap:anywhere;margin:4px 0}
+.hint{font-size:13px;color:var(--dim)}
+</style></head><body>
+<div id="map"></div>
+<div id="panel">
+<h1>Dron Radarı</h1>
+<button id="conn" class="act">Karta bağlan</button>
+<p id="st">Hazır. Önce karta bağlan, haritaya dokunarak ev konumunu seç.</p>
+<label><span>Uyarı mesafesi</span><span id="zl">200 m</span></label>
+<input id="zone" type="range" min="50" max="2000" step="50" value="200">
+<button id="snd" class="alt" style="width:100%">Sesli uyarıyı aç</button>
+<h2>Havadaki dronlar</h2>
+<div id="list"><p class="hint">Henüz dron yok.</p></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function(){
+var SVC='7d1a0001-5c3e-4b7a-9f21-0d2c6e8a4b10', CHR='7d1a0002-5c3e-4b7a-9f21-0d2c6e8a4b10';
+var map,homeM,zoneC,home=null,zone=200,dev=null,ch=null;
+var drones={},markers={},pilotM=null,selected=null,buf='',ac=null,inside={};
+var my=[]; try{my=JSON.parse(localStorage.getItem('dr_my')||'[]')}catch(e){}
+function save(){try{localStorage.setItem('dr_my',JSON.stringify(my));if(home)localStorage.setItem('dr_home',home[0]+','+home[1])}catch(e){}}
+var el=function(i){return document.getElementById(i)};
+function st(t,alert){var s=el('st');s.textContent=t;s.className=alert?'al':''}
+var DIR=['kuzey','kuzeydoğu','doğu','güneydoğu','güney','güneybatı','batı','kuzeybatı'];
+function dir(a){return DIR[Math.round(((a%360+360)%360)/45)%8]}
+function dist(a,b,c,d){var R=6371000,k=Math.PI/180;var h=Math.sin((c-a)*k/2);var h2=Math.sin((d-b)*k/2);var x=h*h+Math.cos(a*k)*Math.cos(c*k)*h2*h2;return 2*R*Math.asin(Math.min(1,Math.sqrt(x)))}
+function brg(a,b,c,d){var k=Math.PI/180;var y=Math.sin((d-b)*k)*Math.cos(c*k);var x=Math.cos(a*k)*Math.sin(c*k)-Math.sin(a*k)*Math.cos(c*k)*Math.cos((d-b)*k);return (Math.round(Math.atan2(y,x)/k)+360)%360}
+function beep(){if(!ac)return;var o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.35)}
+
+map=L.map('map',{zoomControl:true}).setView([41.0151,28.9795],15);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Esri, Maxar, Earthstar',maxZoom:19}).addTo(map);
+map.on('click',function(e){setHome(e.latlng.lat,e.latlng.lng)});
+function setHome(la,lo){home=[la,lo];
+ if(!homeM){homeM=L.marker([la,lo],{title:'Ev'}).addTo(map).bindPopup('Ev');}else homeM.setLatLng([la,lo]);
+ if(!zoneC){zoneC=L.circle([la,lo],{radius:zone,color:'#ffcf33',weight:2,fillColor:'#ffcf33',fillOpacity:.15}).addTo(map);}else zoneC.setLatLng([la,lo]);
+ save();render();}
+(function(){var h=null;try{h=localStorage.getItem('dr_home')}catch(e){}
+ if(h){var p=h.split(',');setHome(+p[0],+p[1]);map.setView(home,15);}
+ else if(navigator.geolocation){navigator.geolocation.getCurrentPosition(function(p){if(!home){setHome(p.coords.latitude,p.coords.longitude);map.setView(home,16);}},function(){},{timeout:8000});}})();
+
+function isMine(id){return my.indexOf(id)>=0}
+el('conn').onclick=async function(){
+ if(!navigator.bluetooth){st('Bu tarayıcı Bluetooth desteklemiyor. Lütfen Android Chrome ile aç.');return;}
+ try{st('Kart aranıyor...');
+  dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
+  dev.addEventListener('gattserverdisconnected',function(){st('Bağlantı koptu. Tekrar bağlan.');el('conn').textContent='Karta bağlan';});
+  var srv=await dev.gatt.connect();
+  var s=await srv.getPrimaryService(SVC);
+  ch=await s.getCharacteristic(CHR);
+  await ch.startNotifications();
+  ch.addEventListener('characteristicvaluechanged',onData);
+  el('conn').textContent='Bağlı: '+(dev.name||'DronRadar');
+  st('Karta bağlandı. Dron bekleniyor.');
+  if('Notification' in window && Notification.permission==='default')Notification.requestPermission();
+ }catch(e){st('Bağlanamadı: '+(e.message||e));}
+};
+function onData(ev){var v=ev.target.value;buf+=new TextDecoder().decode(v);
+ var i;while((i=buf.indexOf('
+'))>=0){var ln=buf.slice(0,i);buf=buf.slice(i+1);ln=ln.trim();if(ln)handle(ln);}
+ if(buf.length>4096)buf='';}
+function handle(ln){var j;try{j=JSON.parse(ln)}catch(e){return;}
+ if(j.t==='gitti'){delete drones[j.id];delete inside[j.id];} 
+ else if(j.t==='pilot'){var d=drones[j.id]||(drones[j.id]={id:j.id});d.plat=j.lat;d.plon=j.lon;d.ptur=j.tur;}
+ else if(j.t==='dron'||j.t==='yeni'){var d=drones[j.id]||(drones[j.id]={id:j.id});
+  d.k=j.k;d.dbm=j.dbm;if('lat'in j){d.lat=j.lat;d.lon=j.lon;}if('h'in j)d.h=j.h;if('v'in j)d.v=j.v;}
+ render();}
+function render(){
+ el('zl').textContent=zone+' m';if(zoneC)zoneC.setRadius(zone);
+ var ids={},hot=null;
+ for(var id in drones){(function(d){ids[d.id]=1;
+  if(d.lat!=null){var ll=[d.lat,d.lon],mine=isMine(d.id),m=home?Math.round(dist(home[0],home[1],d.lat,d.lon)):null;
+   var col=mine?'#2ecc71':(m!=null&&m<=zone?'#ffcf33':'#ff5b5b');
+   if(!markers[d.id])markers[d.id]=L.circleMarker(ll,{radius:9,weight:3}).addTo(map).on('click',function(){selected=d.id;render();});
+   markers[d.id].setLatLng(ll).setStyle({color:col,fillColor:col,fillOpacity:.5});
+   if(!mine&&m!=null&&m<=zone&&(!hot||m<hot.m))hot={d:d,m:m};
+   if(!mine&&m!=null&&m<=zone){if(!inside[d.id]){inside[d.id]=1;onAlert(d,m);}}else delete inside[d.id];
+  }})(drones[id]);}
+ for(var k in markers)if(!ids[k]){map.removeLayer(markers[k]);delete markers[k];}
+ if(selected&&(!drones[selected]))selected=null;
+ drawPilot();drawList();
+ if(hot)st(hot.d.id+' evine '+(Math.round(hot.m/10)*10)+' m yakında, '+dir(brg(home[0],home[1],hot.d.lat,hot.d.lon))+' yönünde.',true);
+ else if(dev&&dev.gatt&&dev.gatt.connected)st('Bağlı. Uyarı alanında yabancı dron yok.',false);
+}
+function pilotShown(d){return d&&d.plat!=null&&!isMine(d.id)}
+function drawPilot(){var d=selected?drones[selected]:null;
+ if(pilotShown(d)){if(!pilotM)pilotM=L.circleMarker([d.plat,d.plon],{radius:8,color:'#ffcf33',fillColor:'#ffcf33',fillOpacity:.9}).addTo(map).bindPopup('');
+  pilotM.setLatLng([d.plat,d.plon]).bindPopup(d.ptur==='canli'?'Pilot':'Kalkış noktası');}
+ else if(pilotM){map.removeLayer(pilotM);pilotM=null;}}
+function drawList(){var box=el('list');var ks=Object.keys(drones);
+ if(!ks.length){box.innerHTML='<p class="hint">Henüz dron yok.</p>';return;}
+ box.innerHTML='';
+ ks.forEach(function(id){var d=drones[id],mine=isMine(id),m=(d.lat!=null&&home)?Math.round(dist(home[0],home[1],d.lat,d.lon)):null;
+  var c=document.createElement('div');c.className='card'+(id===selected?' sel':'');
+  var h='<div class="rowtop"><b>'+esc(d.id)+'</b><b class="big">'+(m!=null?m+' m':'—')+'</b></div>';
+  h+='<div class="sub">'+(mine?'Benim dronum':'Yabancı')+' · '+(d.k||'?')+' · '+(d.dbm||'?')+' dBm'+(d.h!=null?' · '+d.h+' m yük.':'')+'</div>';
+  if(id===selected&&pilotShown(d)){var pm=Math.round(dist(home[0],home[1],d.plat,d.plon));
+   h+='<div class="coord">'+(d.ptur==='canli'?'Pilot burada':'Kalkış noktası')+': '+d.plat.toFixed(6)+', '+d.plon.toFixed(6)+' (eve '+pm+' m)</div>';}
+  c.innerHTML=h;
+  var b=document.createElement('div');b.className='btns';
+  var sel=mk('Seç','alt',function(){selected=id;render();});b.appendChild(sel);
+  var mb=mk(mine?'Benim değil':'Bu benim','alt',function(){if(mine)my.splice(my.indexOf(id),1);else my.push(id);save();render();});b.appendChild(mb);
+  if(id===selected&&pilotShown(d)){var a=document.createElement('a');a.className='act';a.textContent='Haritada aç';a.target='_blank';a.rel='noopener';a.href='https://www.google.com/maps/search/?api=1&query='+d.plat.toFixed(6)+','+d.plon.toFixed(6);b.appendChild(a);
+   var cp=mk('Kopyala','act',function(){var t=['Dron: '+d.id,(d.ptur==='canli'?'Pilot':'Kalkış')+': '+d.plat.toFixed(6)+', '+d.plon.toFixed(6)].join('
+');if(navigator.clipboard)navigator.clipboard.writeText(t);cp.textContent='Kopyalandı';setTimeout(function(){cp.textContent='Kopyala'},1500);});b.appendChild(cp);}
+  c.appendChild(b);box.appendChild(c);});}
+function mk(t,cl,fn){var b=document.createElement('button');b.className=cl;b.textContent=t;b.onclick=fn;return b;}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return c==='&'?'&amp;':c==='<'?'&lt;':'&gt;'})}
+function onAlert(d,m){beep();
+ if('Notification'in window&&Notification.permission==='granted')
+  try{new Notification('Yabancı dron',{body:d.id+' evine '+m+' m yakında.'});}catch(e){}}
+el('zone').oninput=function(e){zone=+e.target.value;render();save();};
+el('snd').onclick=function(){if(ac){ac.close();ac=null;el('snd').textContent='Sesli uyarıyı aç';}else{ac=new (window.AudioContext||window.webkitAudioContext)();beep();el('snd').textContent='Sesli uyarıyı kapat';}};
+})();
+</script></body></html>
