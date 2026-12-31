@@ -3,6 +3,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Dron Radarı</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0c2f5c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dron Radarı">
+<link rel="apple-touch-icon" href="icon512.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 :root{--bg:#0c2f5c;--panel:#10233b;--ink:#f2f7ff;--soft:#27415f;--hot:#ffcf33;--act:#1769c9;--dim:#9fb6cf}
@@ -56,6 +62,7 @@ a.act{display:inline-flex;align-items:center;text-decoration:none}
 var SVC='7d1a0001-5c3e-4b7a-9f21-0d2c6e8a4b10', CHR='7d1a0002-5c3e-4b7a-9f21-0d2c6e8a4b10';
 var map=null,homeM=null,zoneC=null,home=null,zone=200,dev=null,ch=null;
 var drones={},markers={},pilotM=null,selected=null,buf='',ac=null,inside={};
+var wifiDron=null,wifiBeep=0;
 var my=[]; try{my=JSON.parse(localStorage.getItem('dr_my')||'[]')}catch(e){}
 var el=function(i){return document.getElementById(i)};
 function save(){try{localStorage.setItem('dr_my',JSON.stringify(my));if(home)localStorage.setItem('dr_home',home[0]+','+home[1])}catch(e){}}
@@ -97,7 +104,9 @@ function onData(ev){var v=ev.target.value;buf+=new TextDecoder().decode(v);
  var i;while((i=buf.indexOf('\n'))>=0){var ln=buf.slice(0,i);buf=buf.slice(i+1);ln=ln.trim();if(ln)handle(ln);}
  if(buf.length>4096)buf='';}
 function handle(ln){var j;try{j=JSON.parse(ln)}catch(e){return;}
- if(j.t==='gitti'){delete drones[j.id];delete inside[j.id];}
+ if(j.t==='wifidron'){var pv=wifiDron?wifiDron.dbm:null;wifiDron={ad:j.ad||'WiFi dron',dbm:j.dbm,trend:(pv==null?0:(j.dbm>pv+2?1:(j.dbm<pv-2?-1:0)))};if(!wifiBeep){wifiBeep=1;beep();}render();return;}
+ else if(j.t==='wifigitti'){wifiDron=null;wifiBeep=0;render();return;}
+ else if(j.t==='gitti'){delete drones[j.id];delete inside[j.id];}
  else if(j.t==='pilot'){var d=drones[j.id]||(drones[j.id]={id:j.id});d.plat=j.lat;d.plon=j.lon;d.ptur=j.tur;}
  else if(j.t==='dron'||j.t==='yeni'){var d=drones[j.id]||(drones[j.id]={id:j.id});
   d.k=j.k;d.dbm=j.dbm;if('lat'in j){d.lat=j.lat;d.lon=j.lon;}if('h'in j)d.h=j.h;if('v'in j)d.v=j.v;}
@@ -118,15 +127,23 @@ function render(){
  if(selected&&!drones[selected])selected=null;
  drawPilot();drawList();
  if(hot)st(hot.d.id+' evine '+(Math.round(hot.m/10)*10)+' m yakında, '+(home?dir(brg(home[0],home[1],hot.d.lat,hot.d.lon)):'?')+' yönünde.','al');
+ else if(wifiDron)st('WiFi-FPV dron yakında ('+wifiSeviye(wifiDron.dbm)+'). Konum yayınlamıyor.','al');
  else if(dev&&dev.gatt&&dev.gatt.connected)st('Bağlı. Uyarı alanında yabancı dron yok.','');
 }
 function drawPilot(){if(!map)return;var d=selected?drones[selected]:null;
  if(pilotShown(d)){try{if(!pilotM)pilotM=L.circleMarker([d.plat,d.plon],{radius:8,color:'#ffcf33',fillColor:'#ffcf33',fillOpacity:.9}).addTo(map);
   pilotM.setLatLng([d.plat,d.plon]);}catch(e){}}
  else if(pilotM){try{map.removeLayer(pilotM)}catch(e){}pilotM=null;}}
+function wifiSeviye(db){return db>=-50?'çok yakın':db>=-65?'yakın':db>=-80?'orta uzaklık':'uzak';}
+function wifiCard(){var w=wifiDron;var c=document.createElement('div');c.className='card';
+ var tr=w.trend>0?' · yaklaşıyor ▲':(w.trend<0?' · uzaklaşıyor ▼':'');
+ c.innerHTML='<div class="rowtop"><b>'+esc(w.ad)+'</b><b class="big">'+w.dbm+' dBm</b></div>'+
+  '<div class="sub">WiFi-FPV dron (konum yok) · '+wifiSeviye(w.dbm)+tr+'</div>';
+ return c;}
 function drawList(){var box=el('list');var ks=Object.keys(drones);
- if(!ks.length){box.innerHTML='<p class="hint">Henüz dron yok.</p>';return;}
+ if(!ks.length&&!wifiDron){box.innerHTML='<p class="hint">Henüz dron yok.</p>';return;}
  box.innerHTML='';
+ if(wifiDron)box.appendChild(wifiCard());
  ks.forEach(function(id){var d=drones[id],mine=isMine(id),m=(d.lat!=null&&home)?Math.round(dist(home[0],home[1],d.lat,d.lon)):null;
   var c=document.createElement('div');c.className='card'+(id===selected?' sel':'');
   var h='<div class="rowtop"><b>'+esc(d.id)+'</b><b class="big">'+(m!=null?m+' m':'—')+'</b></div>';
